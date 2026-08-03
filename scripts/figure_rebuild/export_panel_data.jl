@@ -93,7 +93,10 @@ sha256_file(path::String) = bytes2hex(open(sha256, path))
 
 function rank_by(patients, value)
     order = sortperm(patients; by=patient -> (value(patient), patient.idx))
-    Dict(patients[position].idx => position for position in order)
+    Dict(
+        patients[patient_index].idx => rank
+        for (rank, patient_index) in enumerate(order)
+    )
 end
 
 function export_panel_a(patients::AbstractVector, output_path::String)

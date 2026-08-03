@@ -60,13 +60,13 @@ const EXPECTED_SHA256 = Dict(
     "raw/rg_probmask_test_ADAM_finitediff_temp2_lr0.1_2024-02-19_completion__400.jls" => "07151183ff83d3ab4952ef726ca0f78d072a42cd20c4e24dd1c35c039832eba2",
     "raw/rg_probmask_2AUCloss_ADAM_temp2_lr0.1_2024-02-27_50patients_newoutputs.jls" => "b828f5710bf14bb14deb9f95191be730ec84bacdb479fef4d8992cfd67085a1a",
     "raw/rg_probmask_test_ADAM_finitediff_temp2_lr0.1_2024-02-25_completion__50.jls" => "b3eb65a549ccde40df0ec488980b05ce1f6b4be0fee0b50023e2a7996fd79595",
-    "data/panel_a_optimal_dose_schedules.csv" => "fe000959af339d62b5c1716181c45ebb01f1778f1642bae8b23cdbfde097a60e",
+    "data/panel_a_optimal_dose_schedules.csv" => "680f07afcde6c1f702bc75948b65304e567982fa84ba5f0e4305a90a8c513475",
     "data/panel_b_condition_losses.csv" => "d2c419e3362dce2054caaa6896b3041c7883e1504bad416f54b4f144da1c3daf",
     "data/panel_c_normalized_trajectory.csv" => "ae00d6bcfeeaac144bb2b33a491ff4ddc318dce6d09806533120f8f3ec367e2e",
-    "figures/rebuilt/panel_a_optimal_dose_heatmaps.svg" => "6beb9c31828cd7a1feedc1391dfa344821e1502a7b1b21ae9429d37a2c54472f",
+    "figures/rebuilt/panel_a_optimal_dose_heatmaps.svg" => "106f2a07f38955276afa20c550f5902788b9c1ad2d91961a62ec9f992edc35a8",
     "figures/rebuilt/panel_b_loss_distribution.svg" => "25e54f81b44bf99e09e1cec5c37bf66808425e112002717d7bebf0ea4ef216a0",
     "figures/rebuilt/panel_c_normalized_trajectory.svg" => "8d50dc1e0ee93be96d994e333fe5067680bb999dcc44f13a369f488096bfd108",
-    "figures/rebuilt/rg_gumbel_softmax_three_panel.svg" => "a604122d90f94e72dc94cdd57124570850388b45079cadf7512cf59ebb6387f9",
+    "figures/rebuilt/rg_gumbel_softmax_three_panel.svg" => "095687520d77927337e4a9feebd09897b1a34ab28ce945dcf739923bcc02973c",
 )
 
 archive_path(relative::String) = joinpath(ARCHIVE, split(relative, '/')...)
@@ -149,8 +149,23 @@ loss_order = sortperm(
     patients400;
     by=patient -> (patient.output_measures["optimal"].loss, patient.idx),
 )
-cl2_rank = Dict(patients400[position].idx => position for position in cl2_order)
-loss_rank = Dict(patients400[position].idx => position for position in loss_order)
+cl2_rank = Dict(
+    patients400[patient_index].idx => rank
+    for (rank, patient_index) in enumerate(cl2_order)
+)
+loss_rank = Dict(
+    patients400[patient_index].idx => rank
+    for (rank, patient_index) in enumerate(loss_order)
+)
+@assert sort(collect(values(cl2_rank))) == collect(1:400)
+@assert sort(collect(values(loss_rank))) == collect(1:400)
+patients_by_cl2_rank = sort(patients400; by=patient -> cl2_rank[patient.idx])
+patients_by_loss_rank = sort(patients400; by=patient -> loss_rank[patient.idx])
+@assert issorted([(patient.ode_parameters[19], patient.idx) for patient in patients_by_cl2_rank])
+@assert issorted([
+    (patient.output_measures["optimal"].loss, patient.idx)
+    for patient in patients_by_loss_rank
+])
 panel_a_counts = zeros(Int, 400)
 for line in panel_a_lines[2:end]
     fields = split(line, ',')

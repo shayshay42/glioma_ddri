@@ -115,19 +115,33 @@ def load_panel_a(path: Path) -> tuple[list[dict[str, str]], dict[int, dict[str, 
         seen.add((patient_id, event))
         if day != expected_days[event - 1]:
             raise ValueError(f"unexpected dose day {day} for event {event}")
-        patients.setdefault(
-            patient_id,
-            {
-                "cl2": float(row["cl2"]),
-                "loss": float(row["optimal_loss"]),
-                "cl2_rank": int(row["rank_sorted_by_cl2"]),
-                "loss_rank": int(row["rank_sorted_by_loss"]),
-            },
-        )
+        metadata = {
+            "cl2": float(row["cl2"]),
+            "loss": float(row["optimal_loss"]),
+            "cl2_rank": int(row["rank_sorted_by_cl2"]),
+            "loss_rank": int(row["rank_sorted_by_loss"]),
+        }
+        if patient_id in patients and patients[patient_id] != metadata:
+            raise ValueError(f"inconsistent Panel A metadata for patient {patient_id}")
+        patients.setdefault(patient_id, metadata)
     if set(patients) != set(range(1, 401)):
         raise ValueError("Panel A patient IDs must be exactly 1 through 400")
     if len(seen) != 400 * 90:
         raise ValueError("Panel A does not contain 90 events per patient")
+    for rank_field, value_field in (
+        ("cl2_rank", "cl2"),
+        ("loss_rank", "loss"),
+    ):
+        ranked = sorted(patients.items(), key=lambda item: item[1][rank_field])
+        ranks = [int(metadata[rank_field]) for _, metadata in ranked]
+        sort_keys = [
+            (float(metadata[value_field]), patient_id)
+            for patient_id, metadata in ranked
+        ]
+        if ranks != list(range(1, 401)):
+            raise ValueError(f"Panel A {rank_field} must be a permutation of 1 through 400")
+        if sort_keys != sorted(sort_keys):
+            raise ValueError(f"Panel A {rank_field} is not monotonic in {value_field}")
     return rows, patients
 
 
