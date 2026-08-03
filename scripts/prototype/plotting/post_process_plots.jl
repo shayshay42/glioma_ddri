@@ -1,6 +1,7 @@
 # filename = "results/optim/rg_probmask_test_ADAM_finitediff_temp2_lr0.1_2024-02-08_400patients.jls"
 filename = "results/optim/rg_probmask_2AUCloss_2_test_ADAM_finitediff_temp2_lr0.1_2024-02-19_400patients.jls"
 filename = "results/optim/rg_dms_100patients_2AUCloss_2024-02-23_richoutputsmeasures.jls"
+filename = "results/optim/rg_probmask_2AUCloss_ADAM_temp2_lr0.1_2024-02-27_50patients_newoutputs.jls"
 
 using Dates, StatsPlots, Plots, Serialization, OrderedCollections
 today = Dates.today()
@@ -224,6 +225,7 @@ conditions =["1.0e-5effect",
              "random_effect",
              "none",
              "random",
+             "random_discrete",
              "half",
              "min",
              "optimal",
@@ -465,7 +467,7 @@ idx = findfirst(x->x.idx==378, patients)
 #make all the plots and save them
 for output in [:loss, :ftv, :drug_auc, :tumor_auc, :drug2_auc, [:drug_auc, :drug2_auc], :dose_sum]
     p = create_interactive_violin_scatter_plot(conditions, patients, output, :log10)
-    savefig(p, "./results/violin/$(drug)_$(output)_rich_violin_log_scatter_plot.html")
+    savefig(p, "./results/violin/$(drug)_$(output)_richer_violin_log_scatter_plot_$(today_date).html")
 end
 
 
@@ -547,7 +549,8 @@ end
 
 # Example usage
 p = create_interactive_violin_scatter_plot_dose_sum(conditions, patients, :log10)
-savefig(p, "./results/violin/$(drug)_dose_sum_rich_violin_log_scatter_plot.html")
+savefig(p, "./results/violin/$(drug)_dose_sum_richer_violin_log_scatter_plot_$today_date.html")
+
 
 
 
@@ -608,7 +611,7 @@ function create_interactive_violin_scatter_plot_dose_sum(conditions, patients, s
 end
 
 p = create_interactive_violin_scatter_plot_dose_sum(conditions, patients, :log10)
-savefig(p, "./results/violin/$(drug)_combo_drug_rich_violin_log_scatter_plot.html")
+savefig(p, "./results/violin/$(drug)_combo_drug_richer_violin_log_scatter_plot_$today_date.html")
 
 
 
@@ -623,8 +626,258 @@ savefig(p, "./results/violin/$(drug)_combo_drug_rich_violin_log_scatter_plot.htm
 
 
 
+# Function to create an interactive combined violin and scatter plot with hover metadata
+function create_interactive_violin_scatter_plot(conditions, patients, property, scale; point_size=1.5, jitter_width=0.9)
+    title = "Distribution of normalized MIN-MAX DRUG $(property) by Condition"
+    if scale == :log10
+        p = plot(title=title, legend=false, grid=false, yscale=:log10)
+    else
+        p = plot(title=title, legend=false, grid=false)
+    end
+
+    n_conditions = length(conditions)
+    colors = palette(:tab10, n_conditions)
+    
+    for (i, cond) in enumerate(conditions)
+        metric_points = MetricPoint[]
+        
+        for patient in patients
+            if haskey(patient.output_measures, cond)
+                value = ((getproperty(patient.output_measures[cond], property) - getproperty(patient.output_measures["none"], property)) 
+                / (getproperty(patient.output_measures["max"], property) - getproperty(patient.output_measures["none"], property)))
+                idx = patient.idx
+                jittered_x = i + (rand() - 0.5) * jitter_width
+                push!(metric_points, MetricPoint(value, idx, jittered_x))
+            end
+        end
+        
+        # Sort metric points by jittered x to keep the association correct
+        sort!(metric_points, by = m -> m.jittered_x)
+
+        # Prepare hover text
+        hover_texts = ["Patient: $(m.patient_idx)" for m in metric_points]
+        xs = [m.jittered_x for m in metric_points]
+        ys = [m.value for m in metric_points]
+
+        # Check associations
+        # for i in 1:length(xs)
+        #     println("X: ", xs[i], ", Y: ", ys[i], ", Hover: ", hover_texts[i])
+        # end
+
+        # Violin plot for the distribution
+        violin!(p, [i], ys, label=false, color=colors[i], alpha=0.5, hovertext="")
+
+        # Interactive scatter plot for individual points with hover information
+        scatter!(p, xs, ys, label=false, color=colors[i], markersize=point_size, markerstrokealpha=0, alpha=0.7, 
+                 hovertext=hover_texts)
+    end
+
+    xticks!(p, 1:n_conditions, conditions)
+    xaxis!(p, rotation=45, xlabel="Condition")
+    yaxis!(p, ylabel=property)
+    
+    return p
+end
+
+#make all the plots and save them
+for output in [:drug_auc]#, :drug2_auc, [:drug_auc, :drug2_auc], :dose_sum]
+    p = create_interactive_violin_scatter_plot(conditions, patients, output, :nothing)
+    savefig(p, "./results/violin/$(drug)_$(output)_richer_violin_scatter_plot_$(today_date)_normlaized_drug_2.html")
+end
+
+# Function to create an interactive combined violin and scatter plot with hover metadata
+function create_interactive_violin_scatter_plot(conditions, patients, property, scale; point_size=1.5, jitter_width=0.9)
+    title = "Distribution of normalized MIN-MAX DRUG $(property) by Condition"
+    if scale == :log10
+        p = plot(title=title, legend=false, grid=false, yscale=:log10)
+    else
+        p = plot(title=title, legend=false, grid=false)
+    end
+
+    n_conditions = length(conditions)
+    colors = palette(:tab10, n_conditions)
+    
+    for (i, cond) in enumerate(conditions)
+        metric_points = MetricPoint[]
+        
+        for patient in patients
+            if haskey(patient.output_measures, cond)
+                value = ((getproperty(patient.output_measures[cond], property) - getproperty(patient.output_measures["max"], property)) 
+                / (getproperty(patient.output_measures["none"], property) - getproperty(patient.output_measures["max"], property)))
+                idx = patient.idx
+                jittered_x = i + (rand() - 0.5) * jitter_width
+                push!(metric_points, MetricPoint(value, idx, jittered_x))
+            end
+        end
+        
+        # Sort metric points by jittered x to keep the association correct
+        sort!(metric_points, by = m -> m.jittered_x)
+
+        # Prepare hover text
+        hover_texts = ["Patient: $(m.patient_idx)" for m in metric_points]
+        xs = [m.jittered_x for m in metric_points]
+        ys = [m.value for m in metric_points]
+
+        # Check associations
+        # for i in 1:length(xs)
+        #     println("X: ", xs[i], ", Y: ", ys[i], ", Hover: ", hover_texts[i])
+        # end
+
+        # Violin plot for the distribution
+        violin!(p, [i], ys, label=false, color=colors[i], alpha=0.5, hovertext="")
+
+        # Interactive scatter plot for individual points with hover information
+        scatter!(p, xs, ys, label=false, color=colors[i], markersize=point_size, markerstrokealpha=0, alpha=0.7, 
+                 hovertext=hover_texts)
+    end
+
+    xticks!(p, 1:n_conditions, conditions)
+    xaxis!(p, rotation=45, xlabel="Condition")
+    yaxis!(p, ylabel=property)
+    
+    return p
+end
+
+#make all the plots and save them
+for output in [:tumor_auc]#, :drug2_auc, [:drug_auc, :drug2_auc], :dose_sum]
+    p = create_interactive_violin_scatter_plot(conditions, patients, output, :nothing)
+    savefig(p, "./results/violin/$(drug)_$(output)_richer_violin_scatter_plot_$(today_date)_normlaized_drug_2.html")
+end
 
 
+
+
+
+# Function to create an interactive combined violin and scatter plot with hover metadata
+function create_interactive_violin_scatter_plot(conditions, patients, property, scale; point_size=1.5, jitter_width=0.9)
+    title = "Distribution of normalized MIN-MAX EFFECT $(property) by Condition"
+    if scale == :log10
+        p = plot(title=title, legend=false, grid=false, yscale=:log10)
+    else
+        p = plot(title=title, legend=false, grid=false)
+    end
+
+    n_conditions = length(conditions)
+    colors = palette(:tab10, n_conditions)
+    
+    for (i, cond) in enumerate(conditions)
+        metric_points = MetricPoint[]
+        
+        for patient in patients
+            if haskey(patient.output_measures, cond)
+                value =((getproperty(patient.output_measures[cond], property) - getproperty(patient.output_measures["none"], property) ) 
+                        / (getproperty(patient.output_measures["0.99999effect"], property) - getproperty(patient.output_measures["none"], property)))
+                idx = patient.idx
+                jittered_x = i + (rand() - 0.5) * jitter_width
+                push!(metric_points, MetricPoint(value, idx, jittered_x))
+            end
+        end
+        
+        # Sort metric points by jittered x to keep the association correct
+        sort!(metric_points, by = m -> m.jittered_x)
+
+        # Prepare hover text
+        hover_texts = ["Patient: $(m.patient_idx)" for m in metric_points]
+        xs = [m.jittered_x for m in metric_points]
+        ys = [m.value for m in metric_points]
+
+        # Check associations
+        # for i in 1:length(xs)
+        #     println("X: ", xs[i], ", Y: ", ys[i], ", Hover: ", hover_texts[i])
+        # end
+
+        # Violin plot for the distribution
+        violin!(p, [i], ys, label=false, color=colors[i], alpha=0.5, hovertext="")
+
+        # Interactive scatter plot for individual points with hover information
+        scatter!(p, xs, ys, label=false, color=colors[i], markersize=point_size, markerstrokealpha=0, alpha=0.7, 
+                 hovertext=hover_texts)
+    end
+
+    xticks!(p, 1:n_conditions, conditions)
+    xaxis!(p, rotation=45, xlabel="Condition")
+    yaxis!(p, ylabel=property)
+    
+    return p
+end
+
+# Example usage
+p = create_interactive_violin_scatter_plot(conditions, patients, :loss, nothing)
+display(p)
+
+#find index in patients of a patient with idx property = 378
+idx = findfirst(x->x.idx==378, patients)
+
+#make all the plots and save them
+for output in [:drug_auc]#:drug2_auc, [:drug_auc, :drug2_auc], :dose_sum]
+    p = create_interactive_violin_scatter_plot(conditions, patients, output, :nothing)
+    savefig(p, "./results/violin/$(drug)_$(output)_richer_violin_scatter_plot_$(today_date)_normalized_effect_2.html")
+end
+
+function create_interactive_violin_scatter_plot(conditions, patients, property, scale; point_size=1.5, jitter_width=0.9)
+    title = "Distribution of normalized MIN-MAX EFFECT $(property) by Condition"
+    if scale == :log10
+        p = plot(title=title, legend=false, grid=false, yscale=:log10)
+    else
+        p = plot(title=title, legend=false, grid=false)
+    end
+
+    n_conditions = length(conditions)
+    colors = palette(:tab10, n_conditions)
+    
+    for (i, cond) in enumerate(conditions)
+        metric_points = MetricPoint[]
+        
+        for patient in patients
+            if haskey(patient.output_measures, cond)
+                value =((getproperty(patient.output_measures[cond], property) - getproperty(patient.output_measures["0.99999effect"], property) ) 
+                        / (getproperty(patient.output_measures["none"], property) - getproperty(patient.output_measures["0.99999effect"], property)))
+                idx = patient.idx
+                jittered_x = i + (rand() - 0.5) * jitter_width
+                push!(metric_points, MetricPoint(value, idx, jittered_x))
+            end
+        end
+        
+        # Sort metric points by jittered x to keep the association correct
+        sort!(metric_points, by = m -> m.jittered_x)
+
+        # Prepare hover text
+        hover_texts = ["Patient: $(m.patient_idx)" for m in metric_points]
+        xs = [m.jittered_x for m in metric_points]
+        ys = [m.value for m in metric_points]
+
+        # Check associations
+        # for i in 1:length(xs)
+        #     println("X: ", xs[i], ", Y: ", ys[i], ", Hover: ", hover_texts[i])
+        # end
+
+        # Violin plot for the distribution
+        violin!(p, [i], ys, label=false, color=colors[i], alpha=0.5, hovertext="")
+
+        # Interactive scatter plot for individual points with hover information
+        scatter!(p, xs, ys, label=false, color=colors[i], markersize=point_size, markerstrokealpha=0, alpha=0.7, 
+                 hovertext=hover_texts)
+    end
+
+    xticks!(p, 1:n_conditions, conditions)
+    xaxis!(p, rotation=45, xlabel="Condition")
+    yaxis!(p, ylabel=property)
+    
+    return p
+end
+
+# Example usage
+p = create_interactive_violin_scatter_plot(conditions, patients, :loss, nothing)
+display(p)
+
+#find index in patients of a patient with idx property = 378
+idx = findfirst(x->x.idx==378, patients)
+
+#make all the plots and save them
+for output in [:tumor_auc]#:drug2_auc, [:drug_auc, :drug2_auc], :dose_sum]
+    p = create_interactive_violin_scatter_plot(conditions, patients, output, :nothing)
+    savefig(p, "./results/violin/$(drug)_$(output)_richer_violin_scatter_plot_$(today_date)_normalized_effect_2.html")
+end
 
 
 

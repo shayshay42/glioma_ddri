@@ -21,6 +21,10 @@ const max_tested = dose_amount
 const single_max = max_tested*1.15
 const single_min = 20.0*avg_human_surface_area
 
+const mult_num = 20
+const dose_mults = [0:mult_num...]
+const unit_dose = single_max/mult_num
+const possible_doses = [0:unit_dose:single_max...]
 
 tmz_treat_dosetimes = spaced_list(end_treat,1.0,0.0,0.0).*hours
 tmz_adjuv_dosetimes = spaced_list(end_time,5.0,23.0,end_treat+28.0).*hours

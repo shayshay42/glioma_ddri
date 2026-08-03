@@ -1,3 +1,5 @@
+using StatsBase, OrderedCollections
+
 include("../../../src/setup.jl")
 #loads the model equations, dosing event functions and the parameter values
 drug = "rg"
@@ -8,10 +10,8 @@ include("../../../model/$(drug)_params.jl")
 include("../../../scripts/setup/init_integrate.jl")
 include("../../../utilities/utils.jl")
 
-
 # filename = "results/optim/rg_probmask_test_ADAM_finitediff_temp2_lr0.1_2024-02-08_400patients.jls"
 # patients = deserialize(open(filename, "r"))
-
 
 using DifferentialEquations, LinearAlgebra, ModelingToolkit
 
@@ -27,6 +27,9 @@ using Flux
 using BenchmarkTools
 
 using Dates
+
+
+
 today_date = Dates.today()
 
 struct optimum_result
@@ -70,6 +73,26 @@ function loss(λ, ode_params, scaling)
     return loss
 end
 
+function loss_save(λ, ode_params, scaling)
+    # const_dose = scaling[3]/mult_num
+    drug_min_scaling = scaling[4]#*num_dose_times
+    drug_max_scaling = scaling[3]#*num_dose_times
+
+    # gumbel_noise = -log.(-log.(rand(length(set), num)))
+    gumbel_noise = -log.(-log.(rand(length(possible_doses), num_dose_times)))
+    sample_pmf = exp.((λ + gumbel_noise) ./ temp)
+    sample_pmf ./= sum(sample_pmf, dims=1)
+    # θ = ((sample_pmf' * dose_mults) .* const_dose)'
+    θ = (sample_pmf' * possible_doses)'
+
+    sol_temp = solve(prob, Rodas4P2(), p=[ode_params..., θ...], callback=hit, sensealg=nothing)
+    cell = (sol_temp[end,end] - scaling[1])/(scaling[2]-scaling[1])
+    drug = (sol_temp[end-1,end]-drug_min_scaling)/(drug_max_scaling-drug_min_scaling)
+    loss = cell + drug
+    return loss, cell, drug, sol_temp[end,end] , sol_temp[end-1,end] 
+end
+
+
 function prob_to_dose(prob)
     final_pmf = exp.(prob ./ temp)
     final_pmf ./= sum(final_pmf, dims=1)
@@ -77,10 +100,10 @@ function prob_to_dose(prob)
     return doses[1:end]
 end
 
-num_patients = 5
+num_patients = 50
 seed = 123
 
-patients = generate_patients_struct(num_patients, seed, drug)
+patients = generate_patients_struct_auc(num_patients, seed, drug)
 
 drug_dose_times = eval(Symbol(drug * "_dosetimes"))
 #order patients vector by the .idx property of the elements
@@ -100,7 +123,7 @@ scaler = [patient.output_measures["max"].tumor_auc, patient.output_measures["non
 loss(η, ode_p, scaler) 
 
 
-t_iter=300
+t_iter=150
 
 # Initialize an Atomic counter
 completed_patients = Threads.Atomic{Int64}(0)
@@ -130,15 +153,24 @@ end
 # j=1
 # adam!(η, grad, m, v, j)
 
+struct pareto_result
+    patient_idx::Int64
+    loss_trajectory::Vector{Float64}
+    cell_trajectory::Vector{Float64}
+    drug_trajectory::Vector{Float64}
+    cell_nonnormalized::Vector{Float64}
+    drug_nonnormalized::Vector{Float64}
+end
 
+pareto_results = Vector{pareto_result}(undef, length(patients))
 Threads.@threads for i in 1:length(patients)
     println("Processing patient $i, Completed patients: $(completed_patients[])")
     #retrive element in patients vector with .idx property equal to i
     patient = patients[findfirst(x->x.idx==i, patients)]
     ode_p = patient.ode_parameters
     # scaler = patient.scaling
-    scaler = [patient.output_measures["max"].tumor_auc, patient.output_measures["none"].tumor_auc, patient.output_measures["max"].drug_auc, patient.output_measures["none"].drug_auc]
-    
+    # scaler = [patient.output_measures["max"].tumor_auc, patient.output_measures["none"].tumor_auc, patient.output_measures["max"].drug_auc, patient.output_measures["none"].drug_auc]
+    scaler = patient.scaling
 
     init_logits = ones(mult_num+1, num_dose_times)
     logits = deepcopy(init_logits)
@@ -150,7 +182,12 @@ Threads.@threads for i in 1:length(patients)
 
     # Initialize an array to store loss values at each iteration
     loss_values = Float64[]
-
+    cell_values = Float64[]
+    drug_values = Float64[]
+    cell_nonnormalized = Float64[]
+    drug_nonnormalized = Float64[]
+    
+    
     # for j in 1:t_iter
     #     @info "Iter: $j"
     #     # Compute gradient and loss, assuming loss function returns the loss value
@@ -165,17 +202,21 @@ Threads.@threads for i in 1:length(patients)
     for j in 1:t_iter
         @info "p$i Iter: $j"
         # Compute gradient and loss, assuming loss function returns the loss value
-        current_loss = loss(logits, ode_p, scaler)
+        current_loss, current_cell, current_drug, cell_nn, drug_nn = loss_save(logits, ode_p, scaler)
         # println("Current loss: ", curent_loss)
         push!(loss_values, current_loss)
+        push!(cell_values, current_cell)
+        push!(drug_values, current_drug)
+        push!(cell_nonnormalized, cell_nn)
+        push!(drug_nonnormalized, drug_nn)
         grad = ForwardDiff.gradient(λ -> loss(λ, ode_p, scaler), logits)
         adam!(logits, grad, m, v, j)
     end
-
+    pareto_results[i] = pareto_result(patient.idx, loss_values, cell_values, drug_values, cell_nonnormalized, drug_nonnormalized)
     converted_doses = prob_to_dose(logits)
     # println(converted_doses)
     optima[i] = optimum_result(converted_doses, t_iter, loss_values)
-    patient.output_measures["optimal"] = get_outputs(ode_p, converted_doses, scaler, drug)
+    patient.output_measures["optimal"] = get_outputs_auc(ode_p, converted_doses, scaler, drug)
     
     # Increment and print the number of patients that have been completed
     Threads.atomic_add!(completed_patients, 1)
@@ -192,6 +233,110 @@ Threads.@threads for i in 1:length(patients)
     end
     push!(patients_optim, patient) 
 end
+
+#plot the pareto optimization as a gif
+using Plots
+using Plots
+
+function plot_drug_cell_iterations(pareto_results::Vector{pareto_result}, total_iterations::Int = 150)
+    # Prepare arrays to hold drug and cell values for all patients and iterations
+    drug_values = Float64[]
+    cell_values = Float64[]
+    iteration_colors = Float64[]
+
+    for result in pareto_results
+        for iter in 1:total_iterations
+            # push!(drug_values, result.drug_trajectory[iter])
+            # push!(cell_values, result.cell_trajectory[iter])
+            push!(cell_values, result.cell_nonnormalized[iter])
+            push!(drug_values, result.drug_nonnormalized[iter])
+            push!(iteration_colors, iter)  # Track iteration number for color
+        end
+    end
+
+    # Normalize iteration numbers to [0, 1] for coloring
+    normalized_colors = (iteration_colors .- minimum(iteration_colors)) / (maximum(iteration_colors) - minimum(iteration_colors))
+
+    # Create the scatter plot
+    scatter(drug_values, cell_values, zcolor=normalized_colors, legend=false,
+            title="Drug vs. Cell Values Over Iterations", xlabel="Drug Values", ylabel="Cell Values",
+            colorbar_title="Iteration Number", markersize=3, cmap=:viridis)
+
+    savefig("drug_vs_cell_nonnormed_iterations_2_filtered.png")
+end
+
+# Call the function with your pareto_results
+plot_drug_cell_iterations(pareto_results)
+
+first_drug_values = [result.drug_nonnormalized[1] for result in pareto_results]
+
+# Find the index of the maximum value in the first_drug_values array
+max_index = argmax(first_drug_values)
+# Assuming max_index is known
+exclude_index = [i != max_index for i in 1:length(pareto_results)]
+
+# Use the logical index to filter pareto_results
+filtered_pareto_results = pareto_results[exclude_index]
+plot_drug_cell_iterations(filtered_pareto_results)
+
+
+
+using Plots
+plotlyjs()  # Switch to the Plotly backend for interactive plots
+gr()
+function plot_drug_cell_iterations(pareto_results::Vector{pareto_result}, total_iterations::Int = 150; normed= false)
+    # Prepare arrays to hold drug and cell values for all patients and iterations
+    drug_values = Float64[]
+    cell_values = Float64[]
+    iteration_colors = Float64[]
+    hover_texts = String[]  # Array to hold hover text for each point
+
+    for (patient_idx, result) in enumerate(pareto_results)
+        for iter in 1:total_iterations
+            if normed
+                push!(cell_values, result.cell_trajectory[iter])
+                push!(drug_values, result.drug_trajectory[iter])
+            else
+                push!(cell_values, result.cell_nonnormalized[iter])
+                push!(drug_values, result.drug_nonnormalized[iter])
+            end
+            push!(iteration_colors, iter)  # Track iteration number for color
+            push!(hover_texts, "Patient: $patient_idx, Iter: $iter")  # Add hover text
+        end
+    end
+
+    # Normalize iteration numbers to [0, 1] for coloring
+    normalized_colors = (iteration_colors .- minimum(iteration_colors)) / (maximum(iteration_colors) - minimum(iteration_colors))
+
+    # Create the scatter plot with specified marker properties
+    p = scatter(drug_values, cell_values, zcolor=normalized_colors, legend=false, hovertext=hover_texts,
+            title="Drug vs. Cell Values Over Iterations", xlabel="Drug Values", ylabel="Cell Values",
+            colorbar_title="Iteration Number", markersize=2, alpha=0.6, markerstrokewidth=0, cmap=:viridis)
+
+    # To save the interactive plot, consider showing it or using appropriate functions based on your environment
+    # For Jupyter Notebooks, displaying the plot directly works. For scripts, you may need to use GUI backends or web-based solutions.
+    return p 
+end
+
+# Call the function with your data
+p = plot_drug_cell_iterations(filtered_pareto_results, length(filtered_pareto_results[1].cell_nonnormalized), normed=true)
+
+
+savefig("drug_vs_cell_normed_iterations_2_filtered_2.png")
+
+
+
+#save the patients vector that contains the optimized patient structs
+open("results/optim/$(drug)_probmask_2AUCloss_ADAM_temp$(temp)_lr$(lr)_$(today_date)_$(num_patients)patients_newoutputs.jls", "w") do file
+    serialize(file, patients_optim)
+end
+
+
+
+
+
+
+
 
 #make loss plots for all 5 patients super imposed
 p = plot()

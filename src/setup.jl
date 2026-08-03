@@ -49,19 +49,19 @@ end
 
 #inlcude the functions that are used in setting up the struct
 include("../scripts/setup/generate_vp_lhs.jl")
-include("../scripts/setup/compute_dose_bvp.jl")
+include("../scripts/setup/compute_effect_dose_optim.jl")
 include("../scripts/setup/precompute_scale.jl")
 include("../scripts/setup/compute_outputs.jl")
 
-function generate_patients_struct(num_patients, seed, drug; effect=false, min_dose=true, gradation=[1e-5, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0-1e-5])
-    patients = Vector{Patient}(undef, num_patients)
+function generate_patients_struct(num_patients, seed, drug; effect=false, min_dose=true, gradation=[1e-5, 0.001, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0-1e-5])
+    patients = Vector{Patient2}(undef, num_patients)
 
     drug_params = eval(Symbol(uppercase(drug) * "_params"))
     drug_dose_times = eval(Symbol(drug * "_dosetimes"))
     # Generate population
     population = generate_virtual_population_lhs(TMZ_params, drug_params, ode_params, param_order, num_patients, seed)
     # gradation = [1e-5, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0 -1e-5]
-    patient_doses = compute_dose_effect(population, gradation)
+    patient_doses = compute_dose_optim(population, gradation)
     # gradation = patient_doses.grad
     doses_matrix = patient_doses.doses_matrix
     @info "number of unstable patients: $(length(patient_doses.unstable_patients))"
@@ -149,5 +149,71 @@ function generate_patients_struct(num_patients, seed, drug; effect=false, min_do
     #     patients[i].optimal_doses = optimal_doses[:,i]
     #     patients[i].output_measures["optimal"] = get_outputs(population[:,i], optimal_doses[:,i], scaling[i], drug)
     # end
+    return patients
+end
+
+
+function generate_patients_struct_auc(num_patients, seed, drug; gradation=[1e-5, 0.001, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0-1e-5])
+    patients = Vector{Patient2}(undef, num_patients)
+
+    drug_params = eval(Symbol(uppercase(drug) * "_params"))
+    drug_dose_times = eval(Symbol(drug * "_dosetimes"))
+    # Generate population
+    population = generate_virtual_population_lhs(TMZ_params, drug_params, ode_params, param_order, num_patients, seed)
+    # gradation = [1e-5, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0 -1e-5]
+    patient_doses = compute_dose_optim(population, gradation)
+    # gradation = patient_doses.grad
+    dose_matrix = patient_doses.doses_matrix
+
+    maxi_doses = dose_matrix[end,:]
+    num_patients = length(patients)
+
+    maxi_doses = ones(num_dose_times).*(single_max)
+    mini_doses = zeros(num_dose_times)
+
+    max_dose_min_tumor, min_dose_max_tumor, max_dose_max_drug, min_dose_min_drug = compute_loss_scaling_AUC(population, maxi_doses, mini_doses, drug)
+    scaling = [collect(s) for s in zip(max_dose_min_tumor, min_dose_max_tumor, max_dose_max_drug, min_dose_min_drug)]
+    # end
+    effect_keys = [string(i)*"effect" for i in gradation]
+    avg_dose_per_gradation = mean(dose_matrix, dims=2)
+    #turns out max effect dose is higher dose than single max
+    maxi_avg_doses = ones(num_dose_times).*avg_dose_per_gradation[end]
+    avg_max_dose_min_tumor, avg_min_dose_max_tumor, avg_max_dose_max_drug, avg_min_dose_min_drug = compute_loss_scaling_AUC(population, maxi_avg_doses, mini_doses, drug)
+    avg_scale = [collect(s) for s in zip(avg_max_dose_min_tumor, avg_min_dose_max_tumor, avg_max_dose_max_drug, avg_min_dose_min_drug)]
+          
+    #store output in the struct
+    effect_keys = [string(i)*"effect" for i in gradation]
+
+    drug_dose_times = eval(Symbol(drug * "_dosetimes"))
+    patients = Vector{Patient2}(undef, num_patients)
+    Threads.@threads for i in 1:num_patients
+        @info "Making Patient $i"
+        output_measures = OrderedDict()
+
+        for (j, effect) in enumerate(effect_keys)
+            output_measures[effect] = get_outputs_auc(population[:,i], ones(length(drug_dose_times)).*dose_matrix[j,i], scaling[i], drug)
+        end
+
+        for (j, dose) in enumerate(avg_dose_per_gradation)
+            output_measures[string(gradation[j])*"avg_effect"] = get_outputs_auc(population[:,i], ones(length(drug_dose_times)).*dose, avg_scale[i], drug)
+        end
+
+        min_dose = dose_matrix[1,i]
+        max_dose = dose_matrix[end,i]
+        random_doses = min_dose .+ (max_dose - min_dose) .* rand(length(drug_dose_times))
+        output_measures["random_effect"] = get_outputs_auc(population[:,i], random_doses, scaling[i], drug)
+        output_measures["random"] = get_outputs_auc(population[:,i], rand(length(drug_dose_times)).*single_max, avg_scale[i], drug)
+        output_measures["random_discrete"] = get_outputs_auc(population[:,i], sample(possible_doses, length(drug_dose_times), replace=true), scaling[i], drug)
+        output_measures["none"] = get_outputs_auc(population[:,i], zeros(length(drug_dose_times)), scaling[i], drug)
+        output_measures["min"] = get_outputs_auc(population[:,i], ones(length(drug_dose_times)).*single_min, scaling[i], drug)
+        output_measures["half"] = get_outputs_auc(population[:,i], ones(length(drug_dose_times)).*((single_max-single_min)/2), scaling[i], drug)
+        output_measures["max"] = get_outputs_auc(population[:,i], ones(length(drug_dose_times)).*single_max, scaling[i], drug)
+
+        # patients[i].output_measures = output_measures
+        patients[i] = Patient2(i, population[:,i], scaling[i], output_measures)
+    end
+
+    @info "Finished generating patients."
+
     return patients
 end
