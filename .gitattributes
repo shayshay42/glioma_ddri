@@ -1,3 +1,5 @@
 artifacts/rg-gumbel-softmax-2024-02-27/raw/*.jls filter=lfs diff=lfs merge=lfs -text
 artifacts/rg-gumbel-softmax-2024-02-27/figures/source/*.html -text
 artifacts/rg-gumbel-softmax-2024-02-27/figures/source/*.svg -text
+artifacts/rg-gumbel-softmax-2024-02-27/figures/rebuilt/*.svg -text
+artifacts/rg-gumbel-softmax-2024-02-27/data/*.csv -text
